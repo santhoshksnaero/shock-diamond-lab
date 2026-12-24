@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shock diamond lab</title>
+<meta name="claude:search" content="An interactive rocket nozzle simulator that solves compressible gas flow live in the browser. Change chamber pressure, altitude and nozzle shape, watch shock diamonds form, fly an ascent, compare with textbook theory and record a clip for social media. Dark plum stage with a glowing exhaust plume and copper controls. Also: CFD demo, virtual wind tunnel, schlieren viewer, fluid simulation.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--plum:#1b0f22;--plum2:#2b1a35;--pale:#f7e9e4;--soft:#c9b2c4;--copper:#e79a70;--ink:#2a1018;--ice:#8fe3ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--plum);color:var(--pale);font:16px/1.5 Saira,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h2{font-size:24px;line-height:1.15;font-weight:600}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:0;border-radius:4px;padding:0 16px;font-weight:600}
+:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
+.pad{padding-inline:max(16px,calc((100vw - 1240px)/2))}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;justify-content:space-between;padding-block:14px}
+h1{font-size:clamp(26px,4vw,36px);line-height:1.05;font-weight:700}
+#mode{font-size:18px;font-weight:600;color:var(--copper)}
+#stage{position:relative;width:100%;aspect-ratio:5/2;min-height:300px;max-height:66vh;overflow:hidden;background:#120917;touch-action:pan-y}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#clip{object-fit:contain;background:#120917}
+#lip{position:absolute;width:44px;height:44px;margin:-22px;border-radius:50%;cursor:ns-resize;touch-action:none;display:grid;place-items:center}
+#lip::before{content:"";width:16px;height:16px;border-radius:50%;background:var(--ice);border:3px solid var(--plum)}
+#probe{position:absolute;pointer-events:none;background:var(--pale);color:var(--ink);padding:6px 10px;border-radius:4px;font-size:14px;line-height:1.35;font-weight:500;white-space:nowrap}
+#msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;font-size:18px;background:#120917}
+#axis{display:block;width:100%;height:150px}
+#axis text{fill:var(--soft);font-size:13px}
+</style>
+<header class="pad"><h1>Shock diamond lab</h1><span id="mode" aria-live="polite">Starting the engine</span></header>
+<div id="stage">
+  <canvas id="gl" aria-label="Live simulation of gas flowing through a rocket nozzle"></canvas>
+  <canvas id="clip" hidden></canvas>
+  <div id="lip" title="Drag to widen or narrow the nozzle exit"></div>
+  <div id="probe" hidden></div>
+  <div id="msg" hidden></div>
+</div>
+<svg id="axis" role="img" aria-label="Mach number along the centreline, simulation and theory"></svg>
+
+<style>
+#deck{background:var(--copper);color:var(--ink);padding-block:22px 26px;--c:#2a1018}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#deck button{background:transparent;box-shadow:inset 0 0 0 2px var(--ink)}
+#deck button.go,#deck button[aria-pressed=true]{background:var(--ink);color:var(--pale)}
+.seg{display:flex}.seg button{border-radius:0;margin-left:-2px;padding:0 12px}.seg button:first-child{border-radius:4px 0 0 4px;margin:0}.seg button:last-child{border-radius:0 4px 4px 0}
+.dials{display:grid;grid-template-columns:repeat(auto-fit,minmax(236px,1fr));gap:10px 28px;margin-block:20px}
+.dials label{display:grid;grid-template-columns:1fr auto;column-gap:10px;white-space:nowrap;font-weight:500}
+.dials output{font-weight:700;font-variant-numeric:tabular-nums}
+.dials input{grid-column:1/-1;width:100%;height:44px;margin:0;accent-color:var(--ink);cursor:pointer}
+#deck select,#handle{height:44px;border:2px solid var(--ink);border-radius:4px;background:#f4bd9c;color:var(--ink);padding:0 10px;font-weight:500}
+#handle{width:170px}#handle::placeholder{color:#6b3a35}
+#rec{border-top:2px solid var(--ink);padding-top:18px}
+#note{font-weight:500}
+@media(max-width:600px){.seg{width:100%}.seg button{flex:1;padding:0 4px;font-size:15px}}
+</style>
+<section id="deck" class="pad">
+  <div class="row">
+    <button class="go" id="launch">Fly the ascent</button>
+    <button id="pause">Pause</button>
+    <button id="restart">Restart engine</button>
+    <div class="seg" id="view" role="group" aria-label="View"></div>
+    <div class="seg" id="shape" role="group" aria-label="Nozzle shape"></div>
+  </div>
+  <div class="dials" id="dials"></div>
+  <div class="row" id="presets"></div>
+  <div class="row" id="rec" style="margin-top:20px">
+    <button class="go" id="record">Record 12 s clip</button>
+    <select id="fmt" aria-label="Clip format"><option value="v">Vertical 9:16</option><option value="s">Square 1:1</option><option value="w">Wide 16:9</option></select>
+    <select id="script" aria-label="What happens in the clip"><option value="ascent">Film the ascent</option><option value="start">Film the engine start</option><option value="hold">Film the current setting</option></select>
+    <input id="handle" maxlength="30" placeholder="@yourhandle" aria-label="Handle shown on the clip">
+    <span id="note" role="status"></span>
+  </div>
+</section>
+
+<style>
+#tele{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:24px;padding-block:36px}
+#tele b{display:block;font-size:40px;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums}
+#tele small{font-size:14px;color:var(--soft);display:block}
+#why{background:var(--plum2);padding-block:36px;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:28px 48px}
+#why p{margin-top:8px;max-width:62ch;color:#e6d5de}
+</style>
+<section id="tele" class="pad" aria-label="Live engine readings"></section>
+<section id="why" class="pad">
+  <div><h2>Why the diamonds appear</h2><p>When the exhaust leaves at a different pressure from the air around it, it cannot adjust smoothly, because it is moving faster than sound. It overshoots, gets squeezed, and overshoots again. Each squeeze reheats the gas, and that is the bright diamond.</p></div>
+  <div><h2>Why rockets change nozzles</h2><p>A wide exit wrings more speed out of the gas, but at sea level the outside air crushes the plume. Fly the ascent to see one fixed nozzle go from squeezed, to matched, to ballooning.</p></div>
+  <div><h2>What is being solved</h2><p>The axisymmetric Euler equations: second-order finite volume, HLLC fluxes blended to HLL at strong shocks, two-stage time stepping, on your graphics chip. One ideal gas (R = 287 J/kg·K), 100 mm throat diameter, flying at Mach 0.3. There is no viscosity, turbulence model or combustion, so treat it as a teaching tool, not a design code.</p></div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id), stage=$('stage'), cv=$('gl');
+const LX=20, LY=4, RT=.5, RC=1.15, XT=2.4, TH=.18, UNIT=.1, RG=287;
+const S={pc:40,alt:0,eps:6,t0:2400,gam:1.22,bell:true,view:0};
+let paused=false, speed=1, ascent=null, rec=null, altNow=0;
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ---------- gas dynamics theory (quasi-1D) ---------- */
+const isa=km=>{const h=km*1e3;                       // standard atmosphere
+  if(h<11e3){const T=288.15-.0065*h;return[1.01325*Math.pow(T/288.15,5.2559),T]}
+  if(h<20e3)return[.22632*Math.exp(-(h-11e3)/6341.6),216.65];
+  const T=216.65+.001*(h-20e3);return[.054749*Math.pow(T/216.65,-34.163),T]};
+const areaOf=(M,g)=>Math.pow(2/(g+1)*(1+(g-1)/2*M*M),(g+1)/(2*(g-1)))/M;
+const machOf=(A,g,sup)=>{let a=sup?1:1e-4,b=sup?30:1;for(let i=0;i<50;i++){const m=(a+b)/2;(areaOf(m,g)>A)===sup?b=m:a=m}return(a+b)/2};
+const pOf=(M,g)=>Math.pow(1+(g-1)/2*M*M,-g/(g-1));
+function theory(){
+  const g=S.gam,e=S.eps,Me=machOf(e,g,true),pe=pOf(Me,g),pa=isa(altNow)[0]/S.pc;
+  const p2=pe*(1+2*g/(g+1)*(Me*Me-1)),ps=pOf(machOf(e,g,false),g);
+  const cd=Math.sqrt(g*Math.pow(2/(g+1),(g+1)/(g-1)));
+  const cf=cd*Math.sqrt(2*g/(g-1)*(1-Math.pow(pe,(g-1)/g)))+(pe-pa)*e;
+  const r=pe/pa,mode=pa>ps?'Subsonic: too little pressure to choke the throat':pa>p2?'Shock standing inside the nozzle':r<.85?'Over-expanded: air squeezes the plume':r<=1.18?'Matched: exhaust meets ambient pressure':'Under-expanded: plume balloons outward';
+  const At=Math.PI*(RT*UNIT)**2;
+  return{Me,pe,pa,cf,mode,F:cf*S.pc*1e5*At,md:cd*S.pc*1e5*At/Math.sqrt(RG*S.t0),inside:pa>p2};
+}
+
+/* ---------- nozzle contour ---------- */
+let xe=5; const geo={};
+function contour(){
+  const re=RT*Math.sqrt(S.eps),dr=re-RT,cone=15*Math.PI/180,a=S.bell?Math.min(.5,.24+dr*.22):cone,R=.45;
+  const xa=XT+R*Math.sin(a),ra=RT+R*(1-Math.cos(a)); geo.re=re;
+  if(ra>=re){const c=Math.acos(1-dr/R);xe=XT+R*Math.sin(c);geo.f=x=>RT+R-Math.sqrt(R*R-(x-XT)**2)}
+  else if(!S.bell){xe=xa+(re-ra)/Math.tan(a);geo.f=x=>x<xa?RT+R-Math.sqrt(R*R-(x-XT)**2):ra+(x-xa)*Math.tan(a)}
+  else{ // bell: quadratic Bezier from the throat arc to a shallow exit angle
+    const L=Math.max((re-ra)/Math.tan(cone)*.85,(re-ra)/Math.tan(a)*1.25);xe=xa+L;
+    let b=.14;const lim=(re-ra)/L;if(Math.tan(b)>lim*.8)b=Math.atan(lim*.8);
+    const ta=Math.tan(a),tb=Math.tan(b),qx=(re-ra-tb*xe+ta*xa)/(ta-tb),qr=ra+ta*(qx-xa);
+    geo.f=x=>{if(x<xa)return RT+R-Math.sqrt(R*R-(x-XT)**2);
+      const A=xa-2*qx+xe,B=2*(qx-xa),C=xa-x,t=Math.abs(A)<1e-6?-C/B:(-B+Math.sqrt(Math.max(0,B*B-4*A*C)))/(2*A);
+      return(1-t)**2*ra+2*t*(1-t)*qr+t*t*re}}
+  geo.r=x=>x<.9?RC:x<XT?RT+(RC-RT)*(1+Math.cos(Math.PI*(x-.9)/(XT-.9)))/2:geo.f(Math.min(x,xe));
+}
+
+/* ---------- WebGL ---------- */
+const gl=cv.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+const ok=gl&&gl.getExtension('EXT_color_buffer_float');
+if(!ok){$('msg').hidden=false;$('msg').textContent='This simulator needs WebGL 2 with floating-point textures. Try a current version of Chrome, Edge, Safari or Firefox with hardware acceleration on.';$('mode').textContent='Graphics not supported'}
+else start();
+
+function start(){
+const VS=`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
+const HEAD=`#version 300 es
+precision highp float;precision highp int;precision highp sampler2D;
+out vec4 o;uniform sampler2D A,B,C;uniform ivec2 N;uniform float h,g,pa,Ta,xe;
+`;
+/* State texel = (density, axial velocity, radial velocity, pressure), scaled by chamber values. */
+const STEP=HEAD+`uniform float dt,k,stage,co;
+vec4 amb(){return vec4(pa/Ta,co*sqrt(g*Ta),0.,pa);}
+vec4 at(ivec2 c){
+  float s=1.;if(c.y<0){c.y=-1-c.y;s=-1.;}
+    vec4 q;
+  if(c.y>=N.y){q=texelFetch(A,ivec2(clamp(c.x,0,N.x-1),N.y-1),0);return length(q.yz)>.8*sqrt(g*q.w/q.x)?q:amb();}
+  if(c.x<0){
+    if((float(c.y)+.5)*h<${RC}){q=texelFetch(A,ivec2(0,c.y),0);float p=clamp(q.w,.5,.9999),T=pow(p,(g-1.)/g);return vec4(p/T,sqrt(2.*g/(g-1.)*(1.-T)),0.,p);}
+    return amb();}
+  if(c.x>=N.x){q=texelFetch(A,ivec2(N.x-1,c.y),0);if(q.y<sqrt(g*q.w/q.x))q.w=mix(q.w,pa,.5);}
+  else q=texelFetch(A,c,0);
+  q.z*=s;return q;}
+vec4 lim(vec4 a,vec4 b){vec4 p=a*b;return mix(vec4(0),2.*p/(a+b+vec4(equal(a+b,vec4(0)))),vec4(greaterThan(p,vec4(0))));}
+vec4 cons(vec4 w){return vec4(w.x,w.x*w.y,w.x*w.z,w.w/(g-1.)+.5*w.x*dot(w.yz,w.yz));}
+vec4 flux(vec4 a,vec4 b,vec4 c,vec4 d,float hll){
+  vec4 e=c-b,L=b+.5*lim(b-a,e),R=c-.5*lim(e,d-c);
+  float aL=sqrt(g*L.w/L.x),aR=sqrt(g*R.w/R.x),SL=min(L.y-aL,R.y-aR),SR=max(L.y+aL,R.y+aR);
+  vec4 UL=cons(L),UR=cons(R),FL=UL*L.y+vec4(0,L.w,0,L.w*L.y),FR=UR*R.y+vec4(0,R.w,0,R.w*R.y);
+  if(SL>=0.)return FL;if(SR<=0.)return FR;
+  vec4 H=(SR*FL-SL*FR+SL*SR*(UR-UL))/(SR-SL);
+  if(hll>.999)return H;
+  float mL=L.x*(SL-L.y),mR=R.x*(SR-R.y),SM=(R.w-L.w+L.y*mL-R.y*mR)/(mL-mR);
+  vec4 F;
+  if(SM>=0.)F=FL+SL*(mL/(SL-SM)*vec4(1,SM,L.z,UL.w/L.x+(SM-L.y)*(SM+L.w/mL))-UL);
+  else F=FR+SR*(mR/(SR-SM)*vec4(1,SM,R.z,UR.w/R.x+(SM-R.y)*(SM+R.w/mR))-UR);
+  return mix(F,H,hll);}
+float jmp(float a,float b){return abs(a-b)/min(a,b);}
+void main(){
+  ivec2 c=ivec2(gl_FragCoord.xy);vec2 P=gl_FragCoord.xy*h;vec4 w=texelFetch(C,ivec2(c.x,0),0);
+  if(P.x<xe&&P.y>w.x&&P.y<w.z){            // solid cell: mirror the gas across the true wall
+    float q=1./sqrt(1.+w.y*w.y),di=(P.y-w.x)*q,dq=(w.z-P.y)*q,df=xe-P.x;vec2 n;float d;
+    if(df<di&&df<dq){d=df;n=vec2(1,0);}else if(di<dq){d=di;n=vec2(w.y,-1)*q;}else{d=dq;n=vec2(-w.y,1)*q;}
+    vec2 m=(P+2.*d*n)/h-.5,f=fract(m);ivec2 b=ivec2(floor(m));
+    vec4 s=mix(mix(at(b),at(b+ivec2(1,0)),f.x),mix(at(b+ivec2(0,1)),at(b+ivec2(1)),f.x),f.y);
+    s.yz-=2.*dot(s.yz,n)*n;o=s;return;}
+  #define T(i,j) at(c+ivec2(i,j))
+  vec4 q=T(0,0),e=T(1,0),W=T(-1,0),n=T(0,1),s=T(0,-1);
+  float ne=T(1,1).w,nw=T(-1,1).w,se=T(1,-1).w,sw=T(-1,-1).w;
+  float jx=jmp(W.w,e.w),jy=jmp(s.w,n.w);
+  #define K(v) smoothstep(.15,.5,v)
+  vec4 Fe=flux(W,q,e,T(2,0),K(max(jy,jmp(se,ne)))),Fw=flux(T(-2,0),W,q,e,K(max(jy,jmp(sw,nw))));
+  vec4 Gn=flux(s.xzyw,q.xzyw,n.xzyw,T(0,2).xzyw,K(max(jx,jmp(nw,ne)))).xzyw;
+  vec4 Gs=flux(T(0,-2).xzyw,s.xzyw,q.xzyw,n.xzyw,K(max(jx,jmp(sw,se)))).xzyw;
+  float j=float(c.y),r=j+.5;                // r-weighted fluxes: the axis needs no special case
+  vec4 U=cons(q)+dt/h*(Fw-Fe+(j*Gs-(j+1.)*Gn+vec4(0,0,q.w,0))/r);
+  if(stage>.5)U=.5*(U+cons(texelFetch(B,c,0)));
+  vec4 v;v.x=max(U.x,1e-5);v.yz=clamp(U.yz/v.x,-6.,6.);v.w=max((g-1.)*(U.w-.5*v.x*dot(v.yz,v.yz)),2e-6);
+  if(v.w>8.*v.x)v.x=v.w/8.;
+  if(stage>.5&&!(P.x<xe&&P.y<w.x)){         // still air follows the outside pressure as altitude changes
+    float M=length(v.yz)/sqrt(g*v.w/v.x);v.xw*=mix(k,1.,smoothstep(.25,.7,M));
+    float sp=.02*(1.-smoothstep(.4,.9,M))*smoothstep(.86,1.,P.y/${LY.toFixed(1)});v=mix(v,amb(),sp);}
+  o=v;}`;
+const COPY=HEAD+`uniform vec2 S;void main(){o=texelFetch(A,ivec2(gl_FragCoord.xy*S),0);}`;
+const FILL=HEAD+`void main(){vec2 P=gl_FragCoord.xy*h;float s=smoothstep(1.1,.8,P.x)*step(P.y,${RC});float p=mix(pa,1.,s);o=vec4(p/mix(Ta,1.,s),0,0,p);}`;
+const DRAW=HEAD+`uniform vec4 V;uniform vec2 px;uniform float vert,view;uniform int glowOnly;
+vec4 smp(vec2 p){p.y=abs(p.y);vec2 m=p/h-.5,f=fract(m);ivec2 b=ivec2(floor(m)),z=ivec2(0),t=N-1;
+  #define F(i,j) texelFetch(A,clamp(abs(b+ivec2(i,j)),z,t),0)
+  ivec2 c0=b;vec4 a=texelFetch(A,clamp(ivec2(b.x,max(b.y,0)),z,t),0),q=texelFetch(A,clamp(ivec2(b.x+1,max(b.y,0)),z,t),0);
+  return mix(mix(a,q,f.x),mix(texelFetch(A,clamp(b+ivec2(0,1),z,t),0),texelFetch(A,clamp(b+1,z,t),0),f.x),f.y);}
+vec3 ramp(float t,vec3 a,vec3 b,vec3 c,vec3 d,vec3 e){t=clamp(t,0.,1.)*4.;return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):t<3.?mix(c,d,t-2.):mix(d,e,t-3.);}
+void main(){
+  vec2 f=gl_FragCoord.xy;vec2 P=vert>.5?vec2(V.x+(px.y-f.y)*V.z,(f.x-.5*px.x)*V.z):vec2(V.x+f.x*V.z,(f.y-.5*px.y)*V.z);
+  float r=abs(P.y);vec3 bg=vec3(.055,.026,.075);
+  vec4 w=smp(P);float e=h*1.1;
+  vec4 wx=smp(P+vec2(e,0))-smp(P-vec2(e,0)),wy=smp(P+vec2(0,e))-smp(P-vec2(0,e));
+  vec2 gr=vec2(wx.x,wy.x)/(2.*e*w.x);float T=w.w/w.x,M=length(w.yz)/sqrt(g*T);
+  vec3 c;
+  if(view<.5){                              // hot fire: glow from pressure and temperature
+    float ex=pow(clamp(T,0.,1.2),2.8)*pow(w.w/pa,.62),hot=smoothstep(Ta*1.15,Ta*1.15+.12,T);
+    float em=1.-exp(-ex*2.6);
+    c=bg+hot*ramp(em,vec3(.03,.02,.10),vec3(.24,.13,.62),vec3(.92,.30,.62),vec3(1.,.68,.42),vec3(1.,.97,.90));
+    float sh=length(gr);c+=vec3(.42,.52,.85)*.30*(1.-exp(-sh*.30))*(1.-em);
+  }else if(view<1.5){                       // knife-edge schlieren
+    float s=dot(gr,normalize(vec2(.55,P.y<0.?-.83:.83)));s=s/(1.+abs(s)*.9);
+    c=mix(vec3(.10,.05,.11),vec3(1.,.93,.86),clamp(.46+.62*s,0.,1.));
+  }else if(view<2.5)c=ramp(M/4.5,vec3(.10,.05,.13),vec3(.18,.24,.62),vec3(.12,.66,.75),vec3(.98,.72,.38),vec3(1.,.96,.90));
+  else c=ramp(.5+.27*log(w.w/pa)/2.3026*1.8,vec3(.07,.10,.42),vec3(.25,.45,.82),vec3(.93,.88,.88),vec3(.93,.45,.35),vec3(.42,.03,.14));
+  if(P.x>${LX.toFixed(1)}||r>${LY.toFixed(1)})c=bg;
+  if(glowOnly==1){vec4 z=texelFetch(C,ivec2(clamp(P.x/h,0.,float(N.x-1)),0),0);bool so=P.x<xe&&r>z.x;o=vec4(so?vec3(0):max(c-.45,0.),1);return;}
+  if(view<.5)c+=texture(B,f/px).rgb*.85;
+  // nozzle, cut in half: copper liner, dark cooling channels, bright rim
+  float ix=clamp(P.x/h-.5,0.,float(N.x-1));vec4 z=mix(texelFetch(C,ivec2(ix,0),0),texelFetch(C,ivec2(min(ix+1.,float(N.x-1)),0),0),fract(ix));
+  float q=1./sqrt(1.+z.y*z.y),d=max(max((z.x-r)*q,(r-z.z)*q),P.x-xe),aa=V.z;
+  float t=clamp((r-z.x)*q/${TH},0.,1.);
+  vec3 m=mix(vec3(.98,.66,.46),vec3(.52,.24,.20),t);
+  float ch=smoothstep(.055,.055-aa*1.5,length(vec2((fract(P.x*5.)-.5)*.2,(t-.5)*${TH})));m=mix(m,vec3(.20,.08,.12),ch*step(P.x,xe-.1));
+  m=mix(m,vec3(1.,.90,.80),smoothstep(-aa*2.5,-aa,d)*.8);
+  c=mix(c,m,smoothstep(aa,-aa,d));
+  o=vec4(c,1);}`;
+const BLUR=HEAD+`uniform vec2 S;void main(){vec2 s=vec2(textureSize(A,0)),u=gl_FragCoord.xy/s;vec3 c=vec3(0);float n=0.;
+  for(int i=-9;i<=9;i++){float w=exp(-float(i*i)/32.);c+=w*texture(A,u+S*float(i)*1.3/s).rgb;n+=w;}o=vec4(c/n,1);}`;
+
+const prog=fs=>{const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,fs]]){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(o));gl.attachShader(p,o)}
+  gl.linkProgram(p);const u={};for(let i=0,n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i<n;i++){const a=gl.getActiveUniform(p,i);u[a.name]=[gl.getUniformLocation(p,a.name),a.type]}return{p,u}};
+const P={step:prog(STEP),copy:prog(COPY),fill:prog(FILL),draw:prog(DRAW),blur:prog(BLUR)};
+gl.bindVertexArray(gl.createVertexArray());
+const tex=(w,h,half)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,half?gl.RGBA16F:gl.RGBA32F,w,h);
+  for(const[a,b]of[[gl.TEXTURE_MIN_FILTER,half?gl.LINEAR:gl.NEAREST],[gl.TEXTURE_MAG_FILTER,half?gl.LINEAR:gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,a,b);
+  const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);return{t,f,w,h}};
+const kill=o=>{if(o){gl.deleteTexture(o.t);gl.deleteFramebuffer(o.f)}};
+function run(name,to,vals,...tx){const{p,u}=P[name];gl.useProgram(p);gl.bindFramebuffer(gl.FRAMEBUFFER,to?to.f:null);gl.viewport(0,0,to?to.w:cv.width,to?to.h:cv.height);
+  tx.forEach((t,i)=>{gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t?t.t:null);const l=u['ABC'[i]];if(l&&t)gl.uniform1i(l[0],i)});
+  const all={N:[nx,ny],h:H,g:S.gam,pa:env.pa,Ta:env.Ta,xe,...vals};
+  for(const k in all){const l=u[k],v=all[k];if(!l)continue;l[1]===gl.INT?gl.uniform1i(l[0],v):l[1]===gl.INT_VEC2?gl.uniform2iv(l[0],v):l[1]===gl.FLOAT_VEC2?gl.uniform2fv(l[0],v):l[1]===gl.FLOAT_VEC4?gl.uniform4fv(l[0],v):gl.uniform1f(l[0],v)}
+  gl.drawArrays(gl.TRIANGLES,0,3)}
+
+let nx,ny,H,a,b,c,wall,glow=[],steps=0,dirty=true,perFrame=12,simT=0;
+const env={pa:.025,Ta:.12};
+function setEnv(){const[p,T]=isa(altNow),q=p/S.pc,k=q/env.pa;env.pa=q;env.Ta=T/S.t0;return k}
+function grid(n){const old=a&&{a,nx,ny};nx=n;ny=n/5;H=LX/nx;a=tex(nx,ny);if(old){run('copy',a,{S:[old.nx/nx,old.ny/ny]},old.a);[old.a,b,c].forEach(kill)}b=tex(nx,ny);c=tex(nx,ny);kill(wall);wall=tex(nx,1);dirty=true}
+function shapeWall(){contour();const d=new Float32Array(nx*4),e=.002;for(let i=0;i<nx;i++){const x=(i+.5)*H,r=geo.r(x),x2=Math.min(x,xe-.01),s=(geo.r(x2+e)-geo.r(x2-e))/(2*e);d.set([r,s,r+TH*Math.sqrt(1+s*s),0],i*4)}
+  gl.bindTexture(gl.TEXTURE_2D,wall.t);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,nx,1,gl.RGBA,gl.FLOAT,d);dirty=false}
+function reset(){setEnv();shapeWall();run('fill',a,{});steps=0;simT=0;avg=null}
+function advance(n){if(dirty)shapeWall();const dt=.56*H/Math.sqrt(2*S.gam/(S.gam-1));let k=setEnv();
+  for(let i=0;i<n;i++){run('step',b,{dt,k:1,stage:0,co:.3},a,a,wall);run('step',c,{dt,k:i?1:k,stage:1,co:.3},b,a,wall);[a,c]=[c,a];steps++;simT+=dt}}
+
+/* view: x offset, unused, world units per pixel */
+let cam={x0:0,s:.02,vert:false};
+function draw(w,h,vert){
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;glow.forEach(kill);glow=[]}
+  if(!glow.length)glow=[0,1].map(()=>tex(Math.ceil(w/4),Math.ceil(h/4),true));
+  const L=vert?h:w,X=vert?w:h;let s=Math.max(2*LY*(vert?.86:1)/X*(vert?1:.98),0);if(s*L>LX)s=LX/L;cam={x0:0,s,vert};
+  const v={V:[0,0,s,0],px:[w,h],vert:+vert,view:S.view};
+  if(S.view===0){const q=glow[0];run('draw',q,{...v,V:[0,0,s*w/q.w,0],px:[q.w,q.h],glowOnly:1},a,null,wall);run('blur',glow[1],{S:[1,0]},q);run('blur',q,{S:[0,1]},glow[1])}
+  run('draw',null,{...v,glowOnly:0},a,glow[0],wall);
+}
+
+/* ---------- readings, fetched without stalling the graphics chip ---------- */
+const pbo=gl.createBuffer();let job=null,avg=null,line=null,probe=null,probeVal=null;
+function ask(){if(job)return;const ie=Math.max(2,Math.floor(xe/H)-2),pr=probe?[Math.min(nx-1,Math.floor(probe.x/H)),Math.min(ny-1,Math.floor(Math.abs(probe.y)/H))]:[0,0];
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.bufferData(gl.PIXEL_PACK_BUFFER,(nx+ny+1)*16,gl.STREAM_READ);gl.bindFramebuffer(gl.FRAMEBUFFER,a.f);
+  gl.readPixels(0,0,nx,1,gl.RGBA,gl.FLOAT,0);gl.readPixels(ie,0,1,ny,gl.RGBA,gl.FLOAT,nx*16);gl.readPixels(pr[0],pr[1],1,1,gl.RGBA,gl.FLOAT,(nx+ny)*16);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);job={f:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0),nx,ny,ie,h:H,re:geo.r((ie+.5)*H),pr:!!probe};gl.flush()}
+function collect(){if(!job)return false;const s=gl.clientWaitSync(job.f,0,0);if(s===gl.TIMEOUT_EXPIRED)return false;gl.deleteSync(job.f);const J=job;job=null;
+  const d=new Float32Array((J.nx+J.ny+1)*4);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,pbo);gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,d);gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+  const g=S.gam;line={h:J.h,m:new Float32Array(J.nx)};for(let i=0;i<J.nx;i++){const q=i*4;line.m[i]=Math.hypot(d[q+1],d[q+2])/Math.sqrt(g*d[q+3]/d[q])}
+  let md=0,F=0,Ms=0,ps=0,A=0;for(let j=0;j<J.ny;j++){const r0=j*J.h,r1=Math.min((j+1)*J.h,J.re);if(r1<=r0)break;const q=(J.nx+j)*4,dA=Math.PI*(r1*r1-r0*r0),[R,u,v,p]=d.subarray(q,q+4);
+    md+=R*u*dA;F+=(R*u*u+p-env.pa)*dA;Ms+=Math.hypot(u,v)/Math.sqrt(g*p/R)*dA;ps+=p*dA;A+=dA}
+  const n={md:md*S.pc*1e5/Math.sqrt(RG*S.t0)*UNIT**2,F:F*S.pc*1e5*UNIT**2,M:Ms/A,p:ps/A*S.pc};
+  if(!avg)avg=n;else for(const k in n)avg[k]+=.15*(n[k]-avg[k]);
+  if(J.pr){const[R,u,v,p]=d.subarray((J.nx+J.ny)*4);probeVal={M:Math.hypot(u,v)/Math.sqrt(g*p/R),p:p*S.pc,T:p/R*S.t0,v:Math.hypot(u,v)*Math.sqrt(RG*S.t0)}}
+  return true}
+
+/* ---------- panels ---------- */
+const TL=[['Thrust','kN'],['Specific impulse','s'],['Exit Mach number',''],['Exit pressure','bar'],['Mass flow','kg/s'],['Altitude','km']];
+$('tele').innerHTML=TL.map(([n,u],i)=>`<div><span>${n}</span><b id="val${i}">–</b><small id="sub${i}">${u}</small></div>`).join('');
+function panels(){const t=theory(),r=avg;$('mode').textContent=simT<4?'Engine starting':t.mode;if(!r)return;
+  const v=[[r.F/1e3,1,`kN, theory ${(t.F/1e3).toFixed(1)}`],[r.md>.3*t.md?r.F/(r.md*9.80665):NaN,0,`s, theory ${(t.F/t.md/9.80665).toFixed(0)}`],[r.M,2,`average, theory ${t.Me.toFixed(2)}`],[r.p,2,`bar, outside ${(t.pa*S.pc).toPrecision(2)}`],[r.md,1,`kg/s, theory ${t.md.toFixed(1)}`],[altNow,1,'km']];
+  if(simT<4)v.slice(0,3).forEach(x=>x[0]=NaN);
+  if(t.inside)v[0][2]=v[1][2]=v[2][2]=0;
+  v.forEach(([x,n,s],i)=>{$('val'+i).textContent=isFinite(x)?x.toFixed(n):'–';$('sub'+i).textContent=s||['kN, flow is separated','s, flow is separated','average, flow is separated'][i]})}
+function chart(){const el=$('axis'),W=el.clientWidth,HH=150;if(!line||!W)return;const top=38,bot=124,x=v=>(v-cam.x0)/(cam.vert?LX/W:cam.s*devW/W),mx=Math.max(4,Math.ceil(line.m.reduce((a,b)=>Math.max(a,b),0)+.2)),y=m=>bot-(bot-top)*m/mx;
+  let s='',q='';for(let i=0;i<line.m.length;i+=2){const X=x((i+.5)*line.h);if(X>W+4)break;s+=(i?'L':'M')+X.toFixed(1)+' '+y(line.m[i]).toFixed(1)}
+  for(let i=0;i<=60;i++){const X=.05+(xe-.05)*i/60;q+=(i?'L':'M')+x(X).toFixed(1)+' '+y(machOf((geo.r(X)/RT)**2+1e-9,S.gam,X>XT)).toFixed(1)}
+  el.innerHTML=`<rect width="100%" height="150" fill="#1b0f22"/>${[1,2,3,4,5,6,7,8].filter(m=>m<=mx&&(mx<6||m%2<1)).map(m=>`<path d="M0 ${y(m)}H${W}" stroke="#43304c"/><text x="${W-8}" y="${y(m)-4}" text-anchor="end">Mach ${m}</text>`).join('')}
+  <path d="${q}" fill="none" stroke="#e79a70" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/><path d="${s}" fill="none" stroke="#8fe3ff" stroke-width="2"/>
+  <text x="16" y="17">Centreline speed: <tspan fill="#8fe3ff">simulated</tspan>, <tspan fill="#e79a70">1D nozzle theory</tspan></text><text x="${x(XT)}" y="143" text-anchor="middle">Throat</text><text x="${x(xe)}" y="143" text-anchor="middle">Exit</text>`}
+
+/* ---------- controls ---------- */
+const D=[['pc','Chamber pressure',5,100,1,v=>v+' bar'],['alt','Altitude',0,25,.1,v=>(+v).toFixed(1)+' km'],['eps','Exit area ratio',1.5,16,.1,v=>(+v).toFixed(1)],['t0','Chamber temperature',600,3500,50,v=>v+' K'],['gam','Heat capacity ratio γ',1.15,1.66,.01,v=>(+v).toFixed(2)]];
+$('dials').innerHTML=D.map(([k,n,a,b,s])=>`<label for="${k}">${n}<output id="o-${k}"></output><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join('');
+const seg=(id,names,get,set)=>{$(id).innerHTML=names.map((n,i)=>`<button data-i="${i}">${n}</button>`).join('');$(id).onclick=e=>{const i=e.target.dataset.i;if(i!=null){set(+i);sync()}};return()=>[...$(id).children].forEach((b,i)=>b.setAttribute('aria-pressed',i===get()))};
+const segs=[seg('view',['Hot fire','Schlieren','Mach','Pressure'],()=>S.view,i=>S.view=i),seg('shape',['Bell','Cone'],()=>S.bell?0:1,i=>{S.bell=!i;dirty=true})];
+function sync(){D.forEach(([k,,,,,f])=>{$(k).value=S[k];$('o-'+k).textContent=f(S[k])});segs.forEach(f=>f());$('pause').textContent=paused?'Play':'Pause';$('launch').textContent=ascent?'Stop ascent':'Fly the ascent';dirtyView=true}
+let dirtyView=true;
+D.forEach(([k])=>$(k).oninput=e=>{S[k]=+e.target.value;if(k==='eps')dirty=true;if(k==='alt')ascent=null;sync()});
+const PRE=[['Clear diamonds',{pc:30,alt:0,eps:3.5,bell:true}],['Crushed at sea level',{pc:40,alt:0,eps:12,bell:true}],['Shock inside nozzle',{pc:5,alt:0,eps:10,bell:false}],['Matched',{pc:70,alt:0,eps:9.5,bell:true}],['High altitude',{pc:60,alt:16,eps:6,bell:true}]];
+$('presets').innerHTML=PRE.map(([n],i)=>`<button data-i="${i}">${n}</button>`).join('');
+$('presets').onclick=e=>{const i=e.target.dataset.i;if(i==null)return;ascent=null;Object.assign(S,PRE[i][1]);dirty=true;avg=null;paused=false;sync()};
+$('pause').onclick=()=>{paused=!paused;sync()};
+$('restart').onclick=()=>{ascent=null;paused=false;altNow=S.alt;reset();sync()};
+const fly=(sec)=>{S.alt=altNow=0;ascent={t:0,sec};paused=false;sync()};
+$('launch').onclick=()=>{ascent?ascent=null:fly(24);sync()};
+
+/* drag the exit lip, or probe the flow */
+let devW=1,drag=false;const lip=$('lip');
+const world=e=>{const b=cv.getBoundingClientRect(),k=devW/b.width*cam.s;return{x:(e.clientX-b.left)*k,y:(e.clientY-b.top-b.height/2)*k}};
+lip.onpointerdown=e=>{drag={y:world(e).y,r:geo.re};lip.setPointerCapture(e.pointerId);e.preventDefault()};
+lip.onpointermove=e=>{if(!drag)return;const r=Math.max(.1,drag.r+world(e).y-drag.y);S.eps=Math.min(16,Math.max(1.5,Math.round((r/RT)**2*10)/10));dirty=true;sync()};
+lip.onpointerup=lip.onpointercancel=()=>drag=false;
+cv.onpointermove=e=>{probe=world(e);probe.cx=e.offsetX;probe.cy=e.offsetY};cv.onpointerdown=cv.onpointermove;cv.onpointerleave=()=>{probe=probeVal=null;$('probe').hidden=true};
+function overlay(){const b=stage.getBoundingClientRect(),k=b.width/devW/cam.s;lip.style.left=xe*k+'px';lip.style.top=b.height/2+(geo.re+TH/2)*k+'px';
+  const p=$('probe');if(probe&&probeVal){const r=Math.abs(probe.y),solid=probe.x<xe&&r>geo.r(probe.x)&&r<geo.r(probe.x)+TH*1.2;p.hidden=solid;p.textContent=`Mach ${probeVal.M.toFixed(2)}, ${probeVal.v.toFixed(0)} m/s, ${probeVal.T.toFixed(0)} K, ${probeVal.p.toPrecision(3)} bar`;
+    p.style.left=Math.max(8,Math.min(b.width-p.offsetWidth-8,probe.cx+16))+'px';p.style.top=Math.max(8,probe.cy-44)+'px'}}
+
+/* ---------- clip recorder ---------- */
+const clip=$('clip'),cx=clip.getContext('2d'),FM={v:[1080,1920],s:[1080,1080],w:[1920,1080]};
+const say=t=>$('note').textContent=t;let saver=null;
+if(window.claude?.use)claude.use('downloads').then(d=>saver=d).catch(()=>{});
+async function save(blob,name){
+  if(window.claude?.use){if(!saver){say('Saving is not available in this view.');return}try{await saver.save({filename:name,data:blob});say('Clip saved.')}catch{say('The clip was not saved.')}return}
+  const l=document.createElement('a');l.href=URL.createObjectURL(blob);l.download=name;l.click();setTimeout(()=>URL.revokeObjectURL(l.href),6e4);say('Clip saved to your downloads.')}
+$('record').onclick=()=>{
+  if(rec){rec.stop();return}
+  const type=['video/mp4;codecs=avc1.640028','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));
+  if(!type||!clip.captureStream){say('This browser cannot record video. Try Chrome or Edge on a computer.');return}
+  const[w,h]=FM[$('fmt').value];clip.width=w;clip.height=h;const mr=new MediaRecorder(clip.captureStream(30),{mimeType:type,videoBitsPerSecond:14e6}),bits=[];
+  mr.ondataavailable=e=>e.data.size&&bits.push(e.data);
+  mr.onstop=()=>{rec=null;clip.hidden=true;lip.hidden=false;$('record').textContent='Record 12 s clip';const b=new Blob(bits,{type}),ext=type.includes('mp4')?'mp4':'webm';
+    say(`Ready, ${(b.size/1e6).toFixed(1)} MB.`);const btn=document.createElement('button');btn.textContent='Save clip';btn.onclick=()=>save(b,'shock-diamonds.'+ext);$('note').append(' ',btn)};
+  const sc=$('script').value;paused=false;if(sc==='ascent')fly(11);else if(sc==='start'){ascent=null;altNow=S.alt;reset()}
+  rec={w,h,t0:performance.now(),stop(){if(mr.state!=='inactive')mr.stop()}};clip.hidden=false;lip.hidden=true;$('probe').hidden=true;$('record').textContent='Stop recording';say('Recording. Keep this tab in front.');compose();mr.start()};
+function compose(){const{w,h}=rec,v=h>w;draw(w,h,v);cx.drawImage(cv,0,0);const u=Math.min(w,h)/1080,t=theory(),F='Saira,system-ui,sans-serif',m=64*u;
+  const T=(s,x,y,z,b,c='#f7e9e4',al='left')=>{cx.font=`${b} ${z*u}px ${F}`;cx.fillStyle=c;cx.textAlign=al;cx.fillText(s,x,y)};
+  const y0=v?h-330*u:h-150*u;
+  const gy=y0-(v?230:140)*u,gr=cx.createLinearGradient(0,gy,0,gy+150*u);gr.addColorStop(0,'rgba(27,15,34,0)');gr.addColorStop(1,'rgba(27,15,34,.93)');cx.fillStyle=gr;cx.fillRect(0,gy,w,h-gy);
+  if(!v){cx.fillStyle='rgba(27,15,34,.8)';cx.fillRect(0,0,w,124*u)}
+  if(!v){T('Rocket nozzle, solved live in a browser',m,86*u,42,600)}
+  else{T('Rocket nozzle,',m,y0-90*u,52,600);T('solved live in a browser',m,y0-32*u,52,600)}
+  T(altNow.toFixed(1)+' km',m,y0+82*u,84,700);T(t.mode.split(':')[0],m,y0+130*u,36,500,'#e79a70');
+  if(avg){T((avg.F/1e3).toFixed(1)+' kN',w-m,y0+82*u,84,700,'#f7e9e4','right')}
+  const who=$('handle').value.trim();if(who)v?T(who,m,y0+200*u,34,500,'#c9b2c4'):T(who,w-m,86*u,34,500,'#c9b2c4','right')}
+
+/* ---------- main loop ---------- */
+let late=0,last=0,fr=0,slow=0,seen=true;
+new IntersectionObserver(e=>seen=e[0].isIntersecting).observe(stage);
+function frame(now){requestAnimationFrame(frame);let got=false;
+  if(job){got=collect();if(!got&&++late>2)return}late=0;   // graphics chip still busy: wait, do not pile up work
+  const ms=Math.min(200,now-last);last=now;if(!seen&&!rec)return;fr++;
+  if(!paused){
+    if(ascent){ascent.t+=ms/1e3;const f=Math.min(1,ascent.t/ascent.sec);S.alt=Math.round(250*f)/10;altNow=25*f;if(f===1)ascent=null;sync()}
+    else{const d=S.alt-altNow;altNow=Math.abs(d)<.02?S.alt:altNow+d*.06}
+    advance(perFrame);
+    if(!rec&&fr>10){slow=slow*.9+ms*.1;       // keep it smooth: fewer steps first, then a coarser grid
+      if(slow>30&&fr%24===0){if(perFrame>4)perFrame=Math.max(4,Math.round(perFrame*.6));else if(nx>320){grid(nx>640?640:nx>480?480:320);perFrame=8}slow=22}
+      else if(slow<18&&fr%90===0&&perFrame<24)perFrame+=2}
+  }else if(!dirtyView&&!probe)return;
+  if(rec){compose();if(now-rec.t0>12000)rec.stop()}
+  else{const k=Math.min(devicePixelRatio||1,1.75);devW=Math.round(stage.clientWidth*k);draw(devW,Math.round(stage.clientHeight*k),false)}
+  dirtyView=false;if(got){chart();if(fr%3===0||paused)panels()}ask();if(!rec)overlay();
+}
+const boot=d=>{if(d&&d.S){Object.assign(S,d.S);$('handle').value=d.handle||'';$('fmt').value=d.fmt||'v';$('script').value=d.script||'ascent'}else Object.assign(S,PRE[0][1]);altNow=S.alt;
+  grid(innerWidth<700?640:800);reset();sync();
+  if(calm){let n=0;const w=()=>{advance(40);if(++n<70)requestAnimationFrame(w);else{paused=true;sync();requestAnimationFrame(frame)}};w()}
+  else requestAnimationFrame(frame)};
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();paused=true;$('msg').hidden=false;$('msg').textContent='The graphics chip was reset. Reload the page to continue.'});
+addEventListener('resize',()=>dirtyView=true);
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({S,handle:$('handle').value,fmt:$('fmt').value,script:$('script').value}));
+hot?.ready?hot.ready(boot):boot(hot?.data);
+}
+}
+</script>
+</body>
+</html>
